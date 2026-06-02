@@ -1,0 +1,320 @@
+import React, { useState, useEffect, useRef } from 'react';
+import '../Styles/MyZone.css';
+
+const API_URL = 'http://localhost:8080/api';
+
+export default function MyZone({ operadorData }) {
+  const [atracciones, setAtracciones]               = useState([]);
+  const [loading, setLoading]                       = useState(true);
+  const [error, setError]                           = useState(null);
+  const [estadosColas, setEstadosColas]             = useState({});   // { atraccionId: totalEnCola }
+  const [showColaModal, setShowColaModal]           = useState(false);
+  const [selectedAtraccionModal, setSelectedAtraccionModal] = useState(null);
+  const [colaData, setColaData]                     = useState([]);
+  const [loadingCola, setLoadingCola]               = useState(false);
+  const intervalRef                                 = useRef(null);
+
+  // ── Arranque y auto-refresco cada 10 s ──────────────────────────────────
+  useEffect(() => {
+    if (!operadorData?.id) {
+      setLoading(false);
+      setError('No hay datos del operador');
+      return;
+    }
+
+    fetchAtracciones();
+
+    intervalRef.current = setInterval(() => {
+      fetchAtracciones();
+    }, 10000);
+
+    return () => clearInterval(intervalRef.current);
+  }, [operadorData]);
+
+  // ── Atracciones de la zona ───────────────────────────────────────────────
+  const fetchAtracciones = async () => {
+    try {
+      setError(null);
+      const token  = localStorage.getItem('token');
+      const zonaId = operadorData?.zonaAsignada?.id;
+
+      console.log('🔍 Zona ID:', zonaId);
+
+      const url = zonaId
+        ? `${API_URL}/atracciones/zona/${zonaId}`
+        : `${API_URL}/atracciones`;
+
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const lista = data.data || [];
+        console.log('✅ Atracciones obtenidas:', lista);
+        setAtracciones(lista);
+        // Obtener el total en cola de cada atracción
+        await fetchEstadosColas(lista);
+      } else {
+        console.warn('⚠️ Error en respuesta:', response.status);
+        setError(`Error: ${response.status}`);
+      }
+    } catch (err) {
+      console.error('❌ Error al obtener atracciones:', err);
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ── Totales en cola para todas las atracciones ───────────────────────────
+  const fetchEstadosColas = async (listaAtracciones) => {
+    const token   = localStorage.getItem('token');
+    const estados = {};
+
+    await Promise.all(
+      listaAtracciones.map(async (atraccion) => {
+        try {
+          const res = await fetch(`${API_URL}/colas/estado/${atraccion.id}`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            estados[atraccion.id] = data.data?.totalEnCola ?? 0;
+          } else {
+            estados[atraccion.id] = 0;
+          }
+        } catch {
+          estados[atraccion.id] = 0;
+        }
+      })
+    );
+
+    setEstadosColas(estados);
+  };
+
+  // ── Cola detallada de una atracción (modal) ──────────────────────────────
+  const fetchColaPorAtraccion = async (atraccionId) => {
+    try {
+      setLoadingCola(true);
+      const token = localStorage.getItem('token');
+
+      const response = await fetch(`${API_URL}/colas/debug/atraccion/${atraccionId}`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        console.log('✅ Cola obtenida:', data.data);
+        setColaData(data.data || []);
+      } else {
+        console.error('⚠️ Error obteniendo cola:', response.status);
+        setColaData([]);
+      }
+    } catch (err) {
+      console.error('❌ Error al obtener cola:', err);
+      setColaData([]);
+    } finally {
+      setLoadingCola(false);
+    }
+  };
+
+  // ── Modal ────────────────────────────────────────────────────────────────
+  const handleVerCola = (atraccion) => {
+    setSelectedAtraccionModal(atraccion);
+    setShowColaModal(true);
+    fetchColaPorAtraccion(atraccion.id);
+  };
+
+  const handleCloseModal = () => {
+    setShowColaModal(false);
+    setSelectedAtraccionModal(null);
+    setColaData([]);
+  };
+
+  // ── Helpers ──────────────────────────────────────────────────────────────
+  const getEstadoIcon = (estado) => {
+    if (!estado) return '❓';
+    switch (estado.toUpperCase()) {
+      case 'ACTIVA':        return '✅';
+      case 'MANTENIMIENTO': return '⚠️';
+      case 'CERRADA':       return '🚫';
+      default:              return '❓';
+    }
+  };
+
+  const handleCopiar = () => {
+    const texto = `Operador: ${operadorData?.nombre || 'N/A'}\nDocumento: ${operadorData?.documento || 'N/A'}`;
+    navigator.clipboard.writeText(texto);
+    alert('✅ Información copiada al portapapeles');
+  };
+
+  // ── Render ───────────────────────────────────────────────────────────────
+  return (
+    <div className="myzone-container">
+
+      {/* ── Información Personal ── */}
+      <section className="personal-info">
+        <div className="info-card">
+          <div style={{ position: 'relative' }}>
+            <h3>Información Personal</h3>
+            <div className="copy-btn" onClick={handleCopiar} title="Copiar información">
+              📋
+            </div>
+          </div>
+
+          <div className="info-row">
+            <span className="label">Operador:</span>
+            <span className="value">{operadorData?.nombre || 'N/A'}</span>
+          </div>
+          <div className="info-row">
+            <span className="label">Email:</span>
+            <span className="value">{operadorData?.email || 'N/A'}</span>
+          </div>
+          <div className="info-row">
+            <span className="label">Empleado #:</span>
+            <span className="value">{operadorData?.numeroEmpleado || 'N/A'}</span>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Atracciones de Mi Zona ── */}
+      <section className="attractions-section">
+        <h3>ATRACCIONES DE MI ZONA</h3>
+
+        {loading ? (
+          <div className="loading">⏳ Cargando atracciones...</div>
+        ) : error ? (
+          <div className="no-data">❌ {error}</div>
+        ) : atracciones.length === 0 ? (
+          <div className="no-data">📭 No hay atracciones en tu zona</div>
+        ) : (
+          <div className="attractions-grid">
+            {atracciones.map((atraccion) => (
+              <div
+                key={atraccion.id}
+                className={`attraction-card estado-${(atraccion.estado || '').toLowerCase()}`}
+              >
+                <div className="attraction-header">
+                  <h4>{atraccion.nombre}</h4>
+                  <span className="estado-badge">
+                    {getEstadoIcon(atraccion.estado)}{' '}
+                    {(atraccion.estado || 'DESCONOCIDO').toUpperCase()}
+                  </span>
+                </div>
+
+                <div className="attraction-info">
+                  <div className="info-item">
+                    <span className="label">Tipo:</span>
+                    <span className="value">{atraccion.tipo || 'N/A'}</span>
+                  </div>
+
+                  {/* ✅ CORREGIDO: usa totalEnCola desde estadosColas */}
+                  <div className="info-item">
+                    <span className="label">Visitantes en cola:</span>
+                    <span className="value">
+                      {estadosColas[atraccion.id] ?? 0}
+                    </span>
+                  </div>
+
+                  <div className="info-item">
+                    <span className="label">Capacidad máxima:</span>
+                    <span className="value">{atraccion.capacidadMaxima || 0}</span>
+                  </div>
+
+                  <div className="info-item">
+                    <span className="label">Tiempo espera est.:</span>
+                    <span className="value">{atraccion.tiempoEsperaEstimado || 0} min</span>
+                  </div>
+                </div>
+
+                {atraccion.estado?.toUpperCase() === 'MANTENIMIENTO' && (
+                  <button className="action-btn registrar-revision">
+                    [Registrar revisión]
+                  </button>
+                )}
+
+                {atraccion.estado?.toUpperCase() === 'ACTIVA' && (
+                  <button
+                    className="action-btn ver-cola"
+                    onClick={() => handleVerCola(atraccion)}
+                  >
+                    [VER COLA]
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* ── Modal de Cola ── */}
+      {showColaModal && selectedAtraccionModal && (
+        <div className="modal-overlay" onClick={handleCloseModal}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+
+            <div className="modal-header">
+              <h2>📋 Cola — {selectedAtraccionModal.nombre}</h2>
+              <button className="modal-close" onClick={handleCloseModal}>✕</button>
+            </div>
+
+            <div className="modal-body">
+              {loadingCola ? (
+                <div className="loading-modal">Cargando cola...</div>
+              ) : colaData.length === 0 ? (
+                <div className="empty-cola">
+                  <p>✅ No hay visitantes en cola</p>
+                </div>
+              ) : (
+                <div className="cola-list-modal">
+                  <div className="cola-stats">
+                    <span className="stat-item">
+                      📊 Total en cola: <strong>{colaData.length}</strong> personas
+                    </span>
+                  </div>
+
+                  <div className="cola-items">
+                    {colaData.map((visitante, index) => (
+                      <div key={visitante.id} className="cola-item-modal">
+                        <div className="position-badge">#{index + 1}</div>
+                        <div className="visitante-info">
+                          <p className="visitante-nombre">
+                            <strong>{visitante.visitanteNombre}</strong>
+                          </p>
+                          <p className="visitante-ticket">
+                            {visitante.prioridad === 1 ? '⚡ Fast Pass' : '👥 General'}
+                          </p>
+                          <p className="visitante-hora">
+                            🕐 Ingreso:{' '}
+                            {new Date(visitante.horaIngreso).toLocaleTimeString()}
+                          </p>
+                        </div>
+                        {index === 0 && (
+                          <div className="siguiente-badge">SIGUIENTE</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-footer">
+              <button className="btn-close" onClick={handleCloseModal}>
+                Cerrar
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
